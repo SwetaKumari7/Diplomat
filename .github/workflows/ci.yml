@@ -369,8 +369,8 @@ jobs:
   # job. The Python front-end shells out to this binary for every prompt, so
   # its pytest suite needs it present; building it here (once, in the Swift
   # container) keeps the Swift<->Python golden parity provable in CI. A pull
-  # request takes the binary already built from the same sources by the same
-  # toolchain; main builds it afresh.
+  # request reuses one built from the same sources by the same toolchain, if any;
+  # main always builds it.
   core-bin-linux:
     name: Swift core (Linux) · static diplomat-core for pytest
     needs: changes
