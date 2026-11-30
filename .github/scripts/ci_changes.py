@@ -31,8 +31,9 @@ VOLUME_PY = "scripts/full_volume.py"
 # the checkout (NodePackage.packageDir) and can run their installers.
 NODE = [DAEMON_CORE, ALLOCATOR, REMOTE, NETWORK]
 # The Linux suite reads the macOS and core sources, the core's fixtures and the
-# Node packages' sources, and runs some of that Node code.
-PYTEST = [CORE, MACOS, LINUX, RUNTIME, *NODE, EXAMPLES, VOLUME_SH, VOLUME_PY]
+# Node packages' sources, and runs some of that Node code. docs/ too: a test that
+# pins a doc's prose to the code has to run when the doc changes.
+PYTEST = [CORE, MACOS, LINUX, RUNTIME, *NODE, "docs/", VOLUME_SH, VOLUME_PY]
 
 INPUTS = {
     "swift-macos": [CORE, MACOS, *NODE, EXAMPLES, VOLUME_SH],
