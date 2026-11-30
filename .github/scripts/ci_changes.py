@@ -48,8 +48,8 @@ INPUTS = {
     "node-diplomacy-network": [NETWORK, DAEMON_CORE],
 }
 
-# Read by no job: prose, and the VM test that is run by hand.
-UNREAD = ["docs/", "README.md", ".gitignore", "scripts/vm/", "scripts/macos-vm-test.sh"]
+# Read by no job: the top-level prose, and the VM test that is run by hand.
+UNREAD = ["README.md", ".gitignore", "scripts/vm/", "scripts/macos-vm-test.sh"]
 
 
 def under(path, prefixes):
