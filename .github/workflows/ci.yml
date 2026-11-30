@@ -45,7 +45,7 @@ jobs:
           # the base branch's tip: the diff is what merging would change.
           if [ "$EVENT" != pull_request ]; then
             python3 .github/scripts/ci_changes.py --all >> "$GITHUB_OUTPUT"
-          elif git diff -z --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"; then
+          elif git diff -z --name-only --no-renames HEAD^1 HEAD -- . ':!.github' > "$RUNNER_TEMP/changed"; then
             python3 .github/scripts/ci_changes.py < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::could not diff the merge against its base; running every job"
