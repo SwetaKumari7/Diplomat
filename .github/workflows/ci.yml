@@ -97,7 +97,7 @@ jobs:
           swift build || { test -n "$RESTORED" && echo "::warning::incremental build failed; building from scratch" \
             && rm -rf .build && swift build; }
       - name: Save the build for pull requests
-        if: github.event_name == 'push' || github.head_ref == 'ci/macos-only-where-needed'
+        if: github.event_name == 'push'
         uses: actions/cache/save@v6
         with:
           path: |
