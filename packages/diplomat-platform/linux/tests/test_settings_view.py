@@ -757,6 +757,10 @@ def test_the_limit_rows_follow_the_roots(make_view, monkeypatch):
     assert (list(view._pipeline_limit_sliders), list(view._pipeline_depth_sliders)) == (
         ["o/r"], ["o/r"])
     assert view._pipeline_limits_list.count() == 1
+    roots[1:] = [LocalRepo("a", "b", "/src/b")]
+    view.store.local_repos_changed.emit()
+    assert (list(view._pipeline_limit_sliders), list(view._pipeline_depth_sliders)) == (
+        ["a/b"], ["a/b"])
 
 
 def test_mirror_onto_is_drawn_only_while_a_mirror_is_on(make_view, monkeypatch):
