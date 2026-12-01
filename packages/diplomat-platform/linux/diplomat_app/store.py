@@ -49,9 +49,9 @@ from diplomat_runtime import (
 )
 from diplomat_runtime.gh import GHError
 from diplomat_runtime.models import API, Filters, Fmt, OpenIssue, OpenPR
-from diplomat_runtime.prref import (LocalRepo, item_key, item_key_from_url, item_label,
-                                    migrate_item_key, migrate_queue_key, repo_of_key,
-                                    root_named, split_item_key)
+from diplomat_runtime.prref import (GITHUB, LocalRepo, item_key, item_key_from_url,
+                                    item_label, migrate_item_key, migrate_queue_key,
+                                    repo_of_key, root_named, split_item_key)
 from diplomat_runtime.prtarget import PRTarget
 from . import (
     autofixmonitor,
@@ -1421,6 +1421,16 @@ class Store(QObject):
         self._write_pipeline_control()
 
     @property
+    def pipeline_mirror_gitlab(self) -> bool:
+        """:attr:`pipeline_mirror_github` for GitLab."""
+        return self._settings.value("pipelineMirrorGitLab", False, bool)
+
+    @pipeline_mirror_gitlab.setter
+    def pipeline_mirror_gitlab(self, value: bool) -> None:
+        self._settings.setValue("pipelineMirrorGitLab", bool(value))
+        self._write_pipeline_control()
+
+    @property
     def pipeline_mirror_scope(self) -> str:
         """One of :data:`pipeline.MIRROR_SCOPES`; any other value stored reads as ``prs``."""
         value = self._settings.value("pipelineMirrorScope", "prs", str)
@@ -1483,14 +1493,14 @@ class Store(QObject):
 
     @property
     def pipeline_limits(self) -> dict:
-        """Each GitHub root's fast-track limit by its ``owner/repo`` lowercased, a root
-        missing from it at low/low (:func:`pipeline.read_limits`)."""
+        """Each root's fast-track limit by its ``LocalRepo.key``, a root missing from it at
+        low/low (:func:`pipeline.read_limits`)."""
         return pipeline.read_limits(str(self._settings.value("pipelineLimits", "", str) or ""))
 
-    def set_pipeline_limit(self, slug: str, limit: dict) -> None:
+    def set_pipeline_limit(self, key: str, limit: dict) -> None:
         """Twin of ``Store.pipelineLimits``' ``didSet``."""
         old = self.pipeline_limits
-        key, new = slug.lower(), pipeline.limit(limit)
+        key, new = key.lower(), pipeline.limit(limit)
         if pipeline.lowered(pipeline.limit(old.get(key)), new):
             self._pipeline_cut()
         self._settings.setValue("pipelineLimits", json.dumps({**old, key: new}, sort_keys=True))
@@ -1530,6 +1540,7 @@ class Store(QObject):
         return {"enabled": self.pipeline_enabled, "rate": self.pipeline_rate,
                 "mirrorGitHub": self.pipeline_mirror_github,
                 "mirrorLinear": self.pipeline_mirror_linear,
+                "mirrorGitLab": self.pipeline_mirror_gitlab,
                 "mirrorScope": self.pipeline_mirror_scope,
                 "fix": self.pipeline_fix, "fastTrack": self.pipeline_fast_track,
                 "merge": self.pipeline_merge, "fracture": self.pipeline_fracture,
@@ -1914,9 +1925,9 @@ class Store(QObject):
     def _queued_root_gone(self, key: str) -> bool:
         """:meth:`_root_gone` for the task queued as ``key``: its item's repo, or for an
         investigation the repo it was asked in."""
-        split = split_item_key(key.partition(":")[2])
-        if split is not None:
-            return self._root_gone(split[0])
+        root = autofix.queued_root(key)
+        if root is not None:
+            return self._root_gone(root)
         ask = next((w for w in self.requested_work if w.key == key), None)
         return ask is not None and bool(ask.repo) and self._root_gone(ask.repo)
 
@@ -3415,11 +3426,11 @@ class Store(QObject):
         lab = {r.key for r in roots if r.is_gitlab}
 
         def outside(entry: autofix.QueuedTask) -> bool:
-            action, _, item = entry.id.partition(":")
-            split = split_item_key(item)
-            if split is None:
+            root = autofix.queued_root(entry.id)
+            if root is None:
                 return self._queued_root_gone(entry.id)
-            key = split[0].lower()
+            key = root.lower()
+            action = entry.id.partition(":")[0]
             return key not in polled or (
                 action == REVIEW_REQ_ACTION and f"Review requests:{key}" in self._roots_unread)
 
@@ -5085,10 +5096,12 @@ class Store(QObject):
             repo=root.key)
 
     def _comms_bump(self, number: int, repo: str) -> str:
-        """Moves whatever is queued for that item ("" = the primary root's)."""
+        """Moves whatever is queued for that item ("" = the primary root's), a GitLab merge
+        request's rating, keyed by its ``!``, too."""
         root = self._comms_root(repo)
         item = f"{root.key if root else repo.lower()}#{number}"
-        moved = [t.id for t in self.queued_tasks if autofix.item_of_key(t.id) == item]
+        moved = [t.id for t in self.queued_tasks
+                 if autofix.item_of_key(t.id.replace("!", "#")) == item]
         for key in moved:
             self._move_to_band_front(key)
         if not moved:
@@ -5333,7 +5346,7 @@ class Store(QObject):
     # apply: a fix or review asked for once per attempt, a rating once per stamp.
 
     def pipeline_settings_payload(self) -> dict:
-        """The ``PipelineSettings`` JSON a sync is handed; the Pipeline skips GitLab roots."""
+        """The ``PipelineSettings`` JSON a sync is handed."""
         teams, _ = pipeline.parse_linear_teams(self.pipeline_linear_teams_raw)
         with self._pipeline_lock:
             force = {kind: sorted(ids) for kind, ids in self._pipeline_force.items()}
@@ -5341,12 +5354,14 @@ class Store(QObject):
         return {
             "roots": [{"owner": r.owner, "repo": r.repo, "path": r.path,
                        "me": self.known_me(r),
-                       "limit": pipeline.limit(limits.get(r.slug.lower()))}
-                      for r in review.repo_roots() if not r.is_gitlab],
+                       "limit": pipeline.limit(limits.get(r.key)),
+                       **({"host": r.host} if r.is_gitlab else {})}
+                      for r in review.repo_roots()],
             "linearTeams": teams,
             "rate": self.pipeline_rate,
             "mirrorGitHub": self.pipeline_mirror_github,
             "mirrorLinear": self.pipeline_mirror_linear,
+            "mirrorGitLab": self.pipeline_mirror_gitlab,
             "mirrorScope": self.pipeline_mirror_scope,
             "fix": self.pipeline_fix,
             "fastTrack": self.pipeline_fast_track,
@@ -5527,19 +5542,27 @@ class Store(QObject):
 
     def _pipeline_sync_once(self) -> dict:
         """The slow half of a sync, off the Qt thread: ``{"result"}`` or ``{"error"}``,
-        with the force sets it was handed. Held while no root resolves, and while the
-        ``gh`` login is unknown, by which the screen and the asks tell the operator's own
-        as the sync does."""
+        with the force sets it was handed. Held while no root resolves, and while a GitHub
+        root is set and the ``gh`` login is unknown, by which the screen and the asks tell
+        the operator's own as the sync does. A GitLab root's ``glab`` login is asked for
+        when unknown, and the sync runs without it: the core reads it itself."""
         with self._pipeline_lock:
             epoch = self._pipeline_epoch
         if review.roots_guessed():
             return {"error": "no repo root in Settings resolves to a GitHub or GitLab "
                              "checkout", "forced": {}}
         self.fetch_me()
+        for r in review.repo_roots():
+            if r.is_gitlab:
+                try:
+                    self.me_for(r)
+                except Exception:  # noqa: BLE001 — an unknown login holds nothing
+                    pass
         settings = self.pipeline_settings_payload()
         handed = (None if review.roots_complete()
-                  else [f"{r['owner']}/{r['repo']}" for r in settings["roots"]])
-        if settings["roots"] and not self.me:
+                  else [LocalRepo(r["owner"], r["repo"], r["path"], r.get("host", GITHUB)).key
+                        for r in settings["roots"]])
+        if any("host" not in r for r in settings["roots"]) and not self.me:
             return {"error": GITHUB_LOGIN_UNKNOWN, "forced": {}}
         # What this launch's first sync is told apart from (:meth:`_apply_pipeline_sync`),
         # read before the sync replaces it.
@@ -5805,16 +5828,14 @@ class Store(QObject):
 
     def pipeline_work(self, effect: dict) -> autofix.RequestedWork | None:
         """The ask a ``PipelineEffect`` stands for, in its root's checkout; None when its
-        repo is no GitHub root any more. The effect's ``author`` is the ask's ban
-        dimension, as a Comms fix's is: the issue's text is what the fixer reads. A
-        rating's config is its effect's link, stamp and ``forced``, which is also its
-        ``by_hand``; a Linear issue's (``number`` 0) names it by its identifier."""
-        roots = [r for r in review.repo_roots() if not r.is_gitlab]
-        root = root_named(str(effect.get("repo") or ""), roots)
+        repo is no root any more. The effect's ``author`` is the ask's ban dimension, as a
+        Comms fix's is: the issue's text is what the fixer reads. A rating's config is its
+        effect's link, stamp and ``forced``, which is also its ``by_hand``; a Linear
+        issue's (``number`` 0) names it by its identifier."""
+        root = root_named(str(effect.get("repo") or ""), review.repo_roots())
         if root is None:
             return None
-        # The sync judges by gh's account, not the Settings override.
-        me = self.me
+        me = self.pipeline_me(root)
         url = str(effect.get("url") or "")
         kind = effect.get("kind")
         depth = self.pipeline_depth(root.key)
@@ -5852,6 +5873,11 @@ class Store(QObject):
                                      config=config, repo=root.key,
                                      by_hand=config.get("forced") is True)
 
+    def pipeline_me(self, root: LocalRepo | None) -> str:
+        """The account a sync judges ``root``'s items by: ``gh``'s, not the Settings
+        override; on GitLab, ``glab``'s. Twin of ``Store.pipelineMe``."""
+        return self.known_me(root) if root is not None and root.is_gitlab else self.me
+
     def _pipeline_in_flight(self, work: autofix.RequestedWork) -> bool:
         waiting = ({e.id for e in self.queued_tasks + self.starting_tasks}
                    | {w.key for w in self.requested_work})
@@ -5876,8 +5902,9 @@ class Store(QObject):
         tasks = self.queued_tasks + self.starting_tasks
         waiting = {e.id for e in tasks}
         # A pipeline task's link names its item as the sync read it, after a rename too.
-        waiting_items = ({autofix.item_of_key(k) for k in waiting}
-                         | {item_key_from_url(e.job.pr_url or "") for e in tasks})
+        waiting_items = ({pipeline.run_identity(autofix.item_of_key(e.id), e.job.kind)
+                          for e in tasks}
+                         | {pipeline.identity(e.job.pr_url or "") for e in tasks})
         roots = len(review.repo_roots())
         badges: dict[str, str] = {}
         for it in (self.pipeline_result or {}).get("items") or []:
@@ -5891,9 +5918,11 @@ class Store(QObject):
                 item = item_key_from_url(item_id)
                 if item is None:
                     continue
-                agent = (any(a.item == item for a in rows)
-                         or self._fix_of(rows, item, item_label(item, roots)) is not None)
-                queued = item in waiting_items
+                card = pipeline.identity(item_id)
+                agent = (any(pipeline.run_identity(a.item, a.kind) == card for a in rows)
+                         or (card == item
+                             and self._fix_of(rows, item, item_label(item, roots)) is not None))
+                queued = card in waiting_items
             if agent or pipeline.identity(item_id) in rated:
                 badges[item_id] = "agent"
             elif queued:

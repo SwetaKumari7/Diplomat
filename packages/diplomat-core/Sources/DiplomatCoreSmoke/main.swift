@@ -3761,6 +3761,7 @@ try commsSmoke()
 print("comms assertions passed")
 
 try pipelineSmoke()
+try pipelineGitLabSmoke()
 print("pipeline assertions passed")
 
 try linearLoginSmoke()
