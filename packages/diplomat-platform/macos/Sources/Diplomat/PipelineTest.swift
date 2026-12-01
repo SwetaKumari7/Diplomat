@@ -189,15 +189,24 @@ enum PipelineTest {
         print("  Mirror onto shown with neither, GitHub, Linear, both mirrored: \(scopeRows)")
         check("Settings draws Mirror onto, its three scopes, only while a mirror is on",
               scopeRows == [false, true, true, true])
-        let drawn: [NSSlider] = sliders(in: settingsWindow.contentView)
-        let names: [String] = drawn.map { $0.accessibilityLabel() ?? "?" }
-        print("  sliders drawn: \(names)")
-        let depthSlider: NSSlider? = drawn.first { $0.accessibilityLabel() == "o/r depth" }
-        let depthRange: [Double] = depthSlider.map { [$0.doubleValue, $0.minValue, $0.maxValue] } ?? []
-        check("Settings draws a Depth slider for the GitHub root alone, at deep of the four depths",
-              depthRange == [2.0, 0.0, 3.0] && !names.contains("g/third depth"))
-        if let depthSlider {
-            depthSlider.doubleValue = 1
+        // SwiftUI's accessibility label does not reach the NSSlider: the Depth slider is the
+        // one that follows the root's depth. Its NSSlider runs 0...1 whatever the range.
+        func sliderPositions() -> [Double] {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            settingsWindow.contentView?.layoutSubtreeIfNeeded()
+            return sliders(in: settingsWindow.contentView).map(\.doubleValue)
+        }
+        let atDeep = sliderPositions()
+        store.pipelineDepths = ["o/r": "max"]
+        let atMax = sliderPositions()
+        let depthMoved = atDeep.indices.filter { atMax.indices.contains($0) && atDeep[$0] != atMax[$0] }
+        print("  slider positions at deep \(atDeep), at max \(atMax)")
+        check("Settings draws one slider following the root's depth: deep at the third of four stops, max at the last",
+              depthMoved.count == 1 && atDeep.count == atMax.count
+                  && depthMoved.first.map { abs(atDeep[$0] - 2.0 / 3) < 1e-9 && atMax[$0] == 1 } == true)
+        if let at = depthMoved.first {
+            let depthSlider = sliders(in: settingsWindow.contentView)[at]
+            depthSlider.doubleValue = 1.0 / 3
             depthSlider.sendAction(depthSlider.action, to: depthSlider.target)
         }
         check("…moving it writes that root's depth through, its limit untouched",
