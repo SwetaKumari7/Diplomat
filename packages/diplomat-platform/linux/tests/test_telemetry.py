@@ -17,6 +17,7 @@ import math
 import os
 import re
 import shlex
+import threading
 import time
 
 import pytest
@@ -264,6 +265,61 @@ def test_a_future_event_verb_does_not_suppress_the_queue_record(ledger):
     telemetry.observe_owed("review", "review", {"review:h/o/r#1@aa": 1})
     tasks = telemetry.load().tasks
     assert len(tasks) == 1 and tasks[0].queued_at is not None
+
+
+def test_the_applet_samples_once_per_interval(ledger, monkeypatch):
+    """A day of the applet's sampler turns writes one sample per 15 minutes. A sample
+    is stamped once its probe is back, so the 2 s probe pushes the next one past a
+    turn that lands exactly an interval later."""
+    from diplomat_app.app import telemetry_poll_secs
+    from diplomat_app.store import Store
+
+    clock = [1_785_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+
+    def probe(*, insist=False):
+        clock[0] += 2.0
+        return 0.5
+
+    monkeypatch.setattr(quota, "week_left", probe)
+    monkeypatch.setattr(usagescan, "totals", lambda: usagescan.Totals(repo=0.0, other=0.0))
+    monkeypatch.setattr(telemetry, "SAMPLE_INTERVAL_SECS", 900.0)
+    monkeypatch.delenv("DIPLOMAT_TELEMETRY_SECS", raising=False)
+    store = Store()
+    start, turn = clock[0], telemetry_poll_secs()
+    for k in range(int(86400 // turn)):
+        clock[0] = max(clock[0], start + k * turn)
+        store.run_telemetry_sample_async()
+        assert store.wait_for_background() == []
+    assert len(telemetry.load().samples) == 96
+
+
+def test_a_turn_while_the_probe_is_out_takes_no_second_sample(ledger, monkeypatch):
+    """An insisting probe outlives many turns, and until it writes, a sample is due."""
+    from diplomat_app.store import Store
+
+    back = threading.Event()
+    probes = []
+
+    def probe(*, insist=False):
+        probes.append(insist)
+        back.wait(5)
+        return 0.5
+
+    def record(*args):
+        store.run_telemetry_sample_async()  # a turn between the probe and the write
+        written(*args)
+
+    written = telemetry.record_sample
+    monkeypatch.setattr(quota, "week_left", probe)
+    monkeypatch.setattr(usagescan, "totals", lambda: usagescan.Totals(repo=0.0, other=0.0))
+    monkeypatch.setattr(telemetry, "record_sample", record)
+    store = Store()
+    for _ in range(3):
+        store.run_telemetry_sample_async()
+    back.set()
+    assert store.wait_for_background() == []
+    assert (probes, len(telemetry.load().samples)) == ([True], 1)
 
 
 def test_sampling_is_paced_by_the_ledger_not_by_the_caller(ledger):
