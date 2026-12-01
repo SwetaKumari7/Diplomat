@@ -160,8 +160,31 @@ struct SettingsView: View {
                 .pickerStyle(.segmented).labelsHidden()
             }
             if foreign { modelRow(name) }
+            headlessRow
         }
     }
+
+    /// Without tmux, headless is still offered and stored, says so, and spawns windowed
+    /// (`AgentSpawner.detaches`).
+    private var headlessRow: some View {
+        let tmux = TerminalFocus.tmuxAvailable
+        let summary: String? = store.agentHeadless && !tmux
+            ? "Headless needs tmux — `brew install tmux`. Until then agents open windowed." : nil
+        return SettingRow(title: "How a spawn runs", summary: summary,
+                          detail: SettingsView.headlessDetail, stacked: true) {
+            Picker("How a spawn runs", selection: $store.agentHeadless) {
+                Text("Windowed").tag(false)
+                Text(tmux ? "Headless" : "Headless (needs tmux)").tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+        }
+    }
+
+    private static let headlessDetail = """
+        Windowed opens each agent in a SPAWN TERMINAL window. Headless opens none: the \
+        agent runs in a tmux session of its own, which is read and nudged the same way, \
+        and clicking its row opens a window on it.
+        """
 
     private func modelRow(_ runnerName: String) -> some View {
         NestedSettings(tint: .purple) {
@@ -1453,7 +1476,8 @@ struct SettingsView: View {
 
     private static let terminalDetail = """
         Ghostty is used when installed, then iTerm, then Terminal. Ghostty runs its \
-        agents inside tmux, which is the only way their screens can be read.
+        agents inside tmux, which is the only way their screens can be read. With \
+        headless agents, a clicked row opens here.
         """
 
     /// A picker segment: the terminal's name, and why it cannot be picked when it can't.

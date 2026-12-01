@@ -881,6 +881,21 @@ class Store(QObject):
         appconfig.set_value(appconfig.AGENT_MODEL, value)
 
     @property
+    def agent_headless(self) -> bool:
+        """Whether spawns are asked to run headless (Settings → AGENT RUNNER). In
+        :mod:`appconfig` beside the runner, which macOS shares."""
+        return appconfig.agent_headless()
+
+    @agent_headless.setter
+    def agent_headless(self, value: bool) -> None:
+        appconfig.set_bool(appconfig.AGENT_HEADLESS, value)
+
+    @property
+    def spawn_title(self) -> str:
+        """What a wizard says its spawn opens: "headless", or the terminal's name."""
+        return "headless" if review.detaches() else review.resolved(self.terminal).title
+
+    @property
     def allocator_setup_done(self) -> bool:
         """True once the one-time automatic device-allocator install has been
         settled — either it succeeded, or the user made an explicit choice in
@@ -4121,6 +4136,7 @@ class Store(QObject):
                    if reviewaudit.checked_on_retire(r)
                    and (getattr(t.states.get(r.run_id), "state", None) == agentstate.FINISHED
                         or agentregistry.finished_at(r.run_id) is not None)]
+        self._end_finished_sessions(gone, t)
         # Before anything is said or priced, because a run the book still holds is
         # retired again next tick: nothing below may happen to one that stays, or it is
         # logged and priced twice.
@@ -4194,6 +4210,18 @@ class Store(QObject):
                 logged = True
         if logged:
             self.refresh_activity()
+
+    @staticmethod
+    def _end_finished_sessions(gone: list[agentstate.RunRecord], t: agentstate.Tick) -> None:
+        """A run that is over leaves its agent at its prompt, in its tmux session. With
+        no window on it nobody is watching it and no row is left, so that session ends with
+        the run; one a window is on is the operator's. Not a merged run's, whose agent may
+        still be working. Twin of ``Store.endFinishedSessions``."""
+        for r in gone:
+            v = t.states.get(r.run_id)
+            if (v is not None and v.state in (agentstate.FINISHED, agentstate.FAILED)
+                    and r.runs_here and not r.untracked):
+                tmuxwatch.end_if_unattached(tmuxwatch.session_name(r.run_id))
 
     def _close_finished_windows(
             self, t: agentstate.Tick) -> list[tuple[agentstate.RunRecord, bool]]:
